@@ -51,11 +51,11 @@ func (a *App) SessionHasPermissionToAny(session model.Session, permissions []*mo
 }
 
 func (a *App) SessionHasPermissionToTeam(session model.Session, teamID string, permission *model.Permission) bool {
-	ok, _ := a.sessionHasPermissionToTeamWithError(session, teamID, permission.Id)
+	ok, _ := a.sessionHasPermissionToTeamWithError(session, teamID, permission.Id, false)
 	return ok
 }
 
-func (a *App) sessionHasPermissionToTeamWithError(session model.Session, teamID string, permissionID string) (bool, *model.AppError) {
+func (a *App) sessionHasPermissionToTeamWithError(session model.Session, teamID string, permissionID string, failClosed bool) (bool, *model.AppError) {
 	if teamID == "" {
 		return false, model.NewAppError("sessionHasPermissionToTeamWithError", "app.access_control.invalid_resource.app_error", nil, "empty team_id", http.StatusBadRequest)
 	}
@@ -66,7 +66,7 @@ func (a *App) sessionHasPermissionToTeamWithError(session model.Session, teamID 
 	teamMember := session.GetTeamByTeamId(teamID)
 	if teamMember != nil {
 		granted, err := a.rolesGrantPermissionWithError(teamMember.GetRoles(), permissionID)
-		if err != nil {
+		if err != nil && failClosed {
 			return false, err
 		}
 		if granted {
@@ -119,7 +119,7 @@ func (a *App) SessionHasPermissionToChannel(rctx request.CTX, session model.Sess
 		return false, false
 	}
 
-	hasPermission, isMember, _ = a.sessionHasPermissionToChannelRBAC(rctx, session, channel, permission.Id)
+	hasPermission, isMember, _ = a.sessionHasPermissionToChannelRBAC(rctx, session, channel, permission.Id, false)
 	if !hasPermission {
 		return hasPermission, isMember
 	}
@@ -137,7 +137,7 @@ func (a *App) SessionHasPermissionToChannel(rctx request.CTX, session model.Sess
 }
 
 func (a *App) SessionHasPermissionToChannelRBACOnly(rctx request.CTX, session model.Session, channelID string, permission *model.Permission) (hasPermission bool, isMember bool) {
-	hasPermission, isMember, _ = a.sessionHasPermissionToChannelWithError(rctx, session, channelID, permission.Id)
+	hasPermission, isMember, _ = a.sessionHasPermissionToChannelWithError(rctx, session, channelID, permission.Id, false)
 	return hasPermission, isMember
 }
 
@@ -157,29 +157,29 @@ func (a *App) channelForPermissionCheck(rctx request.CTX, channelID string) (*mo
 	return channel, nil
 }
 
-func (a *App) sessionHasPermissionToChannelWithError(rctx request.CTX, session model.Session, channelID string, permissionID string) (bool, bool, *model.AppError) {
+func (a *App) sessionHasPermissionToChannelWithError(rctx request.CTX, session model.Session, channelID string, permissionID string, failClosed bool) (bool, bool, *model.AppError) {
 	channel, appErr := a.channelForPermissionCheck(rctx, channelID)
 	if appErr != nil {
 		return false, false, appErr
 	}
 
-	return a.sessionHasPermissionToChannelRBAC(rctx, session, channel, permissionID)
+	return a.sessionHasPermissionToChannelRBAC(rctx, session, channel, permissionID, failClosed)
 }
 
-func (a *App) sessionHasPermissionToChannelRBAC(rctx request.CTX, session model.Session, channel *model.Channel, permissionID string) (hasPermission bool, isMember bool, appErr *model.AppError) {
+func (a *App) sessionHasPermissionToChannelRBAC(rctx request.CTX, session model.Session, channel *model.Channel, permissionID string, failClosed bool) (hasPermission bool, isMember bool, appErr *model.AppError) {
 	if session.IsUnrestricted() {
 		return true, false, nil
 	}
 
 	ids, err := a.Srv().Store().Channel().GetAllChannelMembersForUser(rctx, session.UserId, true, true)
 	if err != nil {
-		return false, false, model.NewAppError("sessionHasPermissionToChannelWithError", "app.channel.get_all_channels.app_error", nil, "", http.StatusInternalServerError).Wrap(err)
-	}
-
-	if roles, ok := ids[channel.Id]; ok {
+		if failClosed {
+			return false, false, model.NewAppError("sessionHasPermissionToChannelWithError", "app.channel.get_all_channels.app_error", nil, "", http.StatusInternalServerError).Wrap(err)
+		}
+	} else if roles, ok := ids[channel.Id]; ok {
 		isMember = true
 		granted, roleErr := a.rolesGrantPermissionWithError(strings.Fields(roles), permissionID)
-		if roleErr != nil {
+		if roleErr != nil && failClosed {
 			return false, isMember, roleErr
 		}
 		if granted {
@@ -188,7 +188,7 @@ func (a *App) sessionHasPermissionToChannelRBAC(rctx request.CTX, session model.
 	}
 
 	sysAdmin, sysAdminErr := a.rolesGrantPermissionWithError(session.GetUserRoles(), model.PermissionManageSystem.Id)
-	if sysAdminErr != nil {
+	if sysAdminErr != nil && failClosed {
 		return false, isMember, sysAdminErr
 	}
 	if sysAdmin {
@@ -196,7 +196,7 @@ func (a *App) sessionHasPermissionToChannelRBAC(rctx request.CTX, session model.
 	}
 
 	if channel.TeamId != "" {
-		granted, teamErr := a.sessionHasPermissionToTeamWithError(session, channel.TeamId, permissionID)
+		granted, teamErr := a.sessionHasPermissionToTeamWithError(session, channel.TeamId, permissionID, failClosed)
 		return granted, isMember, teamErr
 	}
 

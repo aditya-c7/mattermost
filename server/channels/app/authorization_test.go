@@ -3880,21 +3880,24 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 	})
 
 	t.Run("sessionHasPermissionToTeamWithError validates team ID and fails closed on team and fallback role errors", func(t *testing.T) {
-		granted, appErr := th.App.sessionHasPermissionToTeamWithError(localSession, "", model.PermissionManageTeam.Id)
+		granted, appErr := th.App.sessionHasPermissionToTeamWithError(localSession, "", model.PermissionManageTeam.Id, true)
 		require.False(t, granted)
 		require.NotNil(t, appErr)
 		require.Equal(t, "app.access_control.invalid_resource.app_error", appErr.Id)
 		require.Equal(t, http.StatusBadRequest, appErr.StatusCode)
 
-		granted, appErr = th.App.sessionHasPermissionToTeamWithError(localSession, th.BasicTeam.Id, model.PermissionManageTeam.Id)
+		granted, appErr = th.App.sessionHasPermissionToTeamWithError(localSession, th.BasicTeam.Id, model.PermissionManageTeam.Id, true)
 		require.True(t, granted)
 		require.Nil(t, appErr)
 
-		t.Run("team member role lookup error", func(t *testing.T) {
+		t.Run("team member role lookup error fails closed when requested while SessionHasPermissionToTeam falls through", func(t *testing.T) {
 			thMock := SetupWithStoreMock(t)
 			mockStore := thMock.App.Srv().Store().(*mocks.Store)
 			mockRoleStore := mocks.RoleStore{}
 			mockRoleStore.On("GetByNames", []string{model.TeamUserRoleId}).Return(nil, fmt.Errorf("team role lookup failed"))
+			mockRoleStore.On("GetByNames", []string{model.SystemAdminRoleId}).Return([]*model.Role{
+				{Name: model.SystemAdminRoleId, Permissions: []string{model.PermissionManageTeam.Id}},
+			}, nil)
 			mockStore.On("Role").Return(&mockRoleStore)
 
 			sess := model.Session{
@@ -3904,10 +3907,10 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 					{TeamId: th.BasicTeam.Id, UserId: th.SystemAdminUser.Id, Roles: model.TeamUserRoleId},
 				},
 			}
-			granted, appErr := thMock.App.sessionHasPermissionToTeamWithError(sess, th.BasicTeam.Id, model.PermissionManageTeam.Id)
+			granted, appErr := thMock.App.sessionHasPermissionToTeamWithError(sess, th.BasicTeam.Id, model.PermissionManageTeam.Id, true)
 			require.False(t, granted)
 			require.NotNil(t, appErr)
-			require.False(t, thMock.App.SessionHasPermissionToTeam(sess, th.BasicTeam.Id, model.PermissionManageTeam))
+			require.True(t, thMock.App.SessionHasPermissionToTeam(sess, th.BasicTeam.Id, model.PermissionManageTeam))
 		})
 
 		t.Run("system role fallback error without team membership", func(t *testing.T) {
@@ -3917,7 +3920,7 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 			mockRoleStore.On("GetByNames", []string{model.SystemUserRoleId}).Return(nil, fmt.Errorf("system role lookup failed"))
 			mockStore.On("Role").Return(&mockRoleStore)
 
-			granted, appErr := thMock.App.sessionHasPermissionToTeamWithError(userSession, th.BasicTeam.Id, model.PermissionManageTeam.Id)
+			granted, appErr := thMock.App.sessionHasPermissionToTeamWithError(userSession, th.BasicTeam.Id, model.PermissionManageTeam.Id, true)
 			require.False(t, granted)
 			require.NotNil(t, appErr)
 			require.False(t, thMock.App.SessionHasPermissionToTeam(userSession, th.BasicTeam.Id, model.PermissionManageTeam))
@@ -3938,7 +3941,7 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 					{TeamId: th.BasicTeam.Id, UserId: th.BasicUser.Id, Roles: model.TeamUserRoleId},
 				},
 			}
-			granted, appErr := thMock.App.sessionHasPermissionToTeamWithError(sess, th.BasicTeam.Id, model.PermissionManageTeam.Id)
+			granted, appErr := thMock.App.sessionHasPermissionToTeamWithError(sess, th.BasicTeam.Id, model.PermissionManageTeam.Id, true)
 			require.False(t, granted)
 			require.NotNil(t, appErr)
 			require.False(t, thMock.App.SessionHasPermissionToTeam(sess, th.BasicTeam.Id, model.PermissionManageTeam))
@@ -3946,25 +3949,25 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 	})
 
 	t.Run("sessionHasPermissionToChannelWithError validates channel and fails closed on every store error branch", func(t *testing.T) {
-		granted, isMember, appErr := th.App.sessionHasPermissionToChannelWithError(th.Context, localSession, "", model.PermissionAddReaction.Id)
+		granted, isMember, appErr := th.App.sessionHasPermissionToChannelWithError(th.Context, localSession, "", model.PermissionAddReaction.Id, true)
 		require.False(t, granted)
 		require.False(t, isMember)
 		require.NotNil(t, appErr)
 		require.Equal(t, "app.access_control.invalid_resource.app_error", appErr.Id)
 		require.Equal(t, http.StatusBadRequest, appErr.StatusCode)
 
-		granted, isMember, appErr = th.App.sessionHasPermissionToChannelWithError(th.Context, localSession, model.NewId(), model.PermissionAddReaction.Id)
+		granted, isMember, appErr = th.App.sessionHasPermissionToChannelWithError(th.Context, localSession, model.NewId(), model.PermissionAddReaction.Id, true)
 		require.False(t, granted)
 		require.False(t, isMember)
 		require.NotNil(t, appErr)
 		require.Equal(t, http.StatusNotFound, appErr.StatusCode)
 
-		granted, isMember, appErr = th.App.sessionHasPermissionToChannelWithError(th.Context, localSession, th.BasicChannel.Id, model.PermissionAddReaction.Id)
+		granted, isMember, appErr = th.App.sessionHasPermissionToChannelWithError(th.Context, localSession, th.BasicChannel.Id, model.PermissionAddReaction.Id, true)
 		require.True(t, granted)
 		require.False(t, isMember)
 		require.Nil(t, appErr)
 
-		granted, isMember, appErr = th.App.sessionHasPermissionToChannelWithError(th.Context, userSession, th.BasicChannel.Id, model.PermissionAddReaction.Id)
+		granted, isMember, appErr = th.App.sessionHasPermissionToChannelWithError(th.Context, userSession, th.BasicChannel.Id, model.PermissionAddReaction.Id, true)
 		require.True(t, granted)
 		require.True(t, isMember)
 		require.Nil(t, appErr)
@@ -3976,7 +3979,7 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 			mockChannelStore.On("Get", th.BasicChannel.Id, true).Return(nil, fmt.Errorf("channel db down"))
 			mockStore.On("Channel").Return(&mockChannelStore)
 
-			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, localSession, th.BasicChannel.Id, model.PermissionAddReaction.Id)
+			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, localSession, th.BasicChannel.Id, model.PermissionAddReaction.Id, true)
 			require.False(t, granted)
 			require.False(t, isMember)
 			require.NotNil(t, appErr)
@@ -3992,7 +3995,7 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 			require.False(t, chanMember)
 		})
 
-		t.Run("channel member lookup error", func(t *testing.T) {
+		t.Run("channel member lookup error fails closed when requested while existing wrappers fall through", func(t *testing.T) {
 			thMock := SetupWithStoreMock(t)
 			mockStore := thMock.App.Srv().Store().(*mocks.Store)
 			mockChannelStore := mocks.ChannelStore{}
@@ -4000,17 +4003,27 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 			mockChannelStore.On("GetAllChannelMembersForUser", mock.Anything, th.SystemAdminUser.Id, true, true).Return(nil, fmt.Errorf("channel member db down"))
 			mockStore.On("Channel").Return(&mockChannelStore)
 
-			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, adminSession, th.BasicChannel.Id, model.PermissionAddReaction.Id)
+			mockRoleStore := mocks.RoleStore{}
+			mockRoleStore.On("GetByNames", []string{model.SystemAdminRoleId}).Return([]*model.Role{
+				{Name: model.SystemAdminRoleId, Permissions: []string{model.PermissionManageSystem.Id}},
+			}, nil)
+			mockStore.On("Role").Return(&mockRoleStore)
+
+			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, adminSession, th.BasicChannel.Id, model.PermissionAddReaction.Id, true)
 			require.False(t, granted)
 			require.False(t, isMember)
 			require.NotNil(t, appErr)
 
 			rbacOnlyGranted, rbacOnlyMember := thMock.App.SessionHasPermissionToChannelRBACOnly(thMock.Context, adminSession, th.BasicChannel.Id, model.PermissionAddReaction)
-			require.False(t, rbacOnlyGranted)
+			require.True(t, rbacOnlyGranted)
 			require.False(t, rbacOnlyMember)
+
+			chanGranted, chanMember := thMock.App.SessionHasPermissionToChannel(thMock.Context, adminSession, th.BasicChannel.Id, model.PermissionAddReaction)
+			require.True(t, chanGranted)
+			require.False(t, chanMember)
 		})
 
-		t.Run("channel member role lookup error preserves isMember", func(t *testing.T) {
+		t.Run("channel member role lookup error preserves isMember and falls through in existing wrappers", func(t *testing.T) {
 			thMock := SetupWithStoreMock(t)
 			mockStore := thMock.App.Srv().Store().(*mocks.Store)
 			mockChannelStore := mocks.ChannelStore{}
@@ -4022,23 +4035,26 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 
 			mockRoleStore := mocks.RoleStore{}
 			mockRoleStore.On("GetByNames", []string{model.ChannelUserRoleId}).Return(nil, fmt.Errorf("channel role lookup failed"))
+			mockRoleStore.On("GetByNames", []string{model.SystemUserRoleId}).Return([]*model.Role{
+				{Name: model.SystemUserRoleId, Permissions: []string{model.PermissionAddReaction.Id}},
+			}, nil)
 			mockStore.On("Role").Return(&mockRoleStore)
 
-			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, userSession, th.BasicChannel.Id, model.PermissionAddReaction.Id)
+			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, userSession, th.BasicChannel.Id, model.PermissionAddReaction.Id, true)
 			require.False(t, granted)
 			require.True(t, isMember)
 			require.NotNil(t, appErr)
 
 			rbacOnlyGranted, rbacOnlyMember := thMock.App.SessionHasPermissionToChannelRBACOnly(thMock.Context, userSession, th.BasicChannel.Id, model.PermissionAddReaction)
-			require.False(t, rbacOnlyGranted)
+			require.True(t, rbacOnlyGranted)
 			require.True(t, rbacOnlyMember)
 
 			chanGranted, chanMember := thMock.App.SessionHasPermissionToChannel(thMock.Context, userSession, th.BasicChannel.Id, model.PermissionAddReaction)
-			require.False(t, chanGranted)
+			require.True(t, chanGranted)
 			require.True(t, chanMember)
 		})
 
-		t.Run("manage system role lookup error", func(t *testing.T) {
+		t.Run("manage system role lookup error fails closed when requested while existing wrappers fall through to team role", func(t *testing.T) {
 			thMock := SetupWithStoreMock(t)
 			mockStore := thMock.App.Srv().Store().(*mocks.Store)
 			mockChannelStore := mocks.ChannelStore{}
@@ -4053,17 +4069,35 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 			mockRoleStore.On("GetByNames", []string{model.SystemAdminRoleId}).Return(nil, fmt.Errorf("sysadmin role lookup failed"))
 			mockRoleStore.On("GetByNames", []string{model.ChannelUserRoleId}).Return([]*model.Role{{Name: model.ChannelUserRoleId}}, nil)
 			mockRoleStore.On("GetByNames", []string{model.SystemUserRoleId}).Return(nil, fmt.Errorf("user role lookup failed"))
+			mockRoleStore.On("GetByNames", []string{model.TeamAdminRoleId}).Return([]*model.Role{
+				{Name: model.TeamAdminRoleId, Permissions: []string{model.PermissionManageChannelRoles.Id}},
+			}, nil)
 			mockStore.On("Role").Return(&mockRoleStore)
 
-			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, adminSession, th.BasicChannel.Id, model.PermissionAddReaction.Id)
+			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, adminSession, th.BasicChannel.Id, model.PermissionAddReaction.Id, true)
 			require.False(t, granted)
 			require.False(t, isMember)
 			require.NotNil(t, appErr)
 
-			granted, isMember, appErr = thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, userSession, th.BasicChannel.Id, model.PermissionManageChannelRoles.Id)
+			sess := model.Session{
+				UserId: th.BasicUser.Id,
+				Roles:  model.SystemUserRoleId,
+				TeamMembers: []*model.TeamMember{
+					{TeamId: th.BasicTeam.Id, UserId: th.BasicUser.Id, Roles: model.TeamAdminRoleId},
+				},
+			}
+			granted, isMember, appErr = thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, sess, th.BasicChannel.Id, model.PermissionManageChannelRoles.Id, true)
 			require.False(t, granted)
 			require.True(t, isMember)
 			require.NotNil(t, appErr)
+
+			rbacOnlyGranted, rbacOnlyMember := thMock.App.SessionHasPermissionToChannelRBACOnly(thMock.Context, sess, th.BasicChannel.Id, model.PermissionManageChannelRoles)
+			require.True(t, rbacOnlyGranted)
+			require.True(t, rbacOnlyMember)
+
+			chanGranted, chanMember := thMock.App.SessionHasPermissionToChannel(thMock.Context, sess, th.BasicChannel.Id, model.PermissionManageChannelRoles)
+			require.True(t, chanGranted)
+			require.True(t, chanMember)
 		})
 
 		t.Run("team fallback error on team-scoped channel", func(t *testing.T) {
@@ -4089,7 +4123,7 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 					{TeamId: th.BasicTeam.Id, UserId: th.BasicUser.Id, Roles: model.TeamUserRoleId},
 				},
 			}
-			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, sess, th.BasicChannel.Id, model.PermissionManageChannelRoles.Id)
+			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, sess, th.BasicChannel.Id, model.PermissionManageChannelRoles.Id, true)
 			require.False(t, granted)
 			require.True(t, isMember)
 			require.NotNil(t, appErr)
@@ -4119,7 +4153,7 @@ func TestSessionHasPermissionWithError(t *testing.T) {
 			mockRoleStore.On("GetByNames", []string{model.SystemUserRoleId}).Return(nil, fmt.Errorf("system role fallback lookup failed")).Once()
 			mockStore.On("Role").Return(&mockRoleStore)
 
-			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, userSession, dmChannel.Id, model.PermissionAddReaction.Id)
+			granted, isMember, appErr := thMock.App.sessionHasPermissionToChannelWithError(thMock.Context, userSession, dmChannel.Id, model.PermissionAddReaction.Id, true)
 			require.False(t, granted)
 			require.True(t, isMember)
 			require.NotNil(t, appErr)
